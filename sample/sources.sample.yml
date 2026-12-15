@@ -1,0 +1,5 @@
+sources:
+  - id: sample
+    type: ics
+    category: test
+    url: file:sample/sample.ics

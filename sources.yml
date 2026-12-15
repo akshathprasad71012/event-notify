@@ -1,0 +1,129 @@
+# Each source: id (unique), type (ics | f1 | football | lichess), category, enabled.
+# Optional on any source: include_regex / exclude_regex (matched against the event title).
+#
+# "verified" = URL was read from the provider's own page in Dec 2026 (not yet fetched live by me).
+# "guess"    = slug/path inferred from a pattern; `python fetch.py --dry-run` will show if it fails.
+# Do NOT use smartcalendars.ai feeds: its free public links stop updating after 31 Dec 2026.
+# Removed space-calendar eclipse/conjunction/opposition/occultation slugs (HTTP 400: my guessed slugs were wrong).
+# in-the-sky.org is not used: it blocks automated requests (Anubis bot protection).
+
+sources:
+  # ================= Cricket =================
+  - id: ipl
+    type: ics
+    category: cricket
+    competition: IPL
+    importance: 3
+    # verified URL, but it was the 2026 schedule; may not hold 2027 matches yet.
+    url: https://ics.calendarlabs.com/222/b4e20a3a/IPL_Schedule.ics
+    assume_tz: Asia/Kolkata
+
+  - id: india-cricket
+    type: ics
+    category: cricket
+    competition: "India cricket"
+    importance: 3
+    strip_emoji: true
+    title_sub: ['(ODI|T20I|Test) \d+$', '\1']   # drops Criccal's match number, keeps the format
+    # verified: criccal.com/api/ical/<team>/<formats>. Data comes from Wikipedia fixtures
+    # (some matches may be all-day / TBA until times are announced).
+    url: https://criccal.com/api/ical/india/all
+
+  - id: cricket-world
+    type: ics
+    category: cricket
+    competition: "Cricket (major events)"
+    importance: 2
+    # verified, but thin (~29 fixtures): big events only.
+    url: https://sporting-events.org/feeds/cricket.ics
+
+  # ================= Football =================
+  # Needs a free API key from football-data.org -> env var FOOTBALL_DATA_KEY
+  # (GitHub: repo Settings > Secrets and variables > Actions).
+  - id: football
+    type: football
+    category: football
+    competitions: [PL, PD, BL1, SA, FL1, CL]   # EPL, La Liga, Bundesliga, Serie A, Ligue 1, Champions League
+    # No team filter needed: the app picks teams itself from the published team files.
+    # importance_by_code: {CL: 3}   # Champions League matches are marked headline (3); others 2
+
+  # ================= F1 =================
+  - id: f1
+    type: f1
+    category: motorsport
+    sessions: [Qualifying, Sprint, Race]       # add "Practice 1", "Practice 2", "Sprint Qualifying" if wanted
+
+  # ================= Chess =================
+  - id: chess
+    type: lichess
+    category: chess
+    min_tier: 5              # Lichess "best tier" only (3 normal, 4 high, 5 best). Was 4 = too many events.
+    # ALSO keep any broadcast whose name matches (case-insensitive regex):
+    tour_regex: "Candidates|World Championship|World Cup|Olympiad|Grand Chess Tour|Saint Louis|St\\.? Louis|Sinquefield|Rapid ?(&|and) ?Blitz|Tata Steel|Norway Chess|Grand Swiss|Superbet|Freestyle|Champions Chess Tour|Esports World Cup|Global Chess League|Speed Chess Championship"
+    # ALSO keep broadcasts whose featured players match (only works when Lichess lists players):
+    player_regex: "Carlsen|Nakamura|Gukesh|Praggnanandhaa|Erigaisi|Caruana|Firouzja|Nepomniachtchi|Anand|Vidit|Humpy|Divya"
+    # Drop junior/youth/amateur events even if they match above:
+    exclude_regex: "U ?\\d{2}|Junior|Youth|Girls|Amateur|Senior|Kids|School"
+
+  # ================= Astronomy (Space Calendar; times are global, not India-filtered) =================
+  - id: space-moon-meteors
+    type: ics
+    category: astronomy
+    competition: "Sky events"
+    importance: 1
+    # slugs moon-phases, meteor-showers: verified (from the project's README). Path feed.ics: verified-ish.
+    url: https://space-calendar.lukekorth.com/feed.ics?c=moon-phases,meteor-showers
+
+  - id: space-seasons
+    type: ics
+    category: astronomy
+    competition: "Sky events"
+    importance: 1
+    url: https://space-calendar.lukekorth.com/feed.ics?c=solstices-equinoxes   # worked in your test
+
+  # Calculated on your machine / in the Action with the astronomy-engine library (no website to break).
+  # Covers: lunar eclipses + solar eclipses (ONLY ones visible from your location), planet oppositions,
+  # Mercury/Venus greatest elongations, close planet-planet pairs. Change lat/lon to your city.
+  - id: sky-india
+    type: astro
+    category: astronomy
+    place: India
+    lat: 28.61               # New Delhi. Varanasi = 25.32 / 83.00, Mumbai = 19.08 / 72.88, Chennai = 13.08 / 80.27
+    lon: 77.21
+    visible_only: true
+    conjunction_max_sep: 3.0
+
+  # ================= Other sports: very top events (sporting-events.org, all verified URLs) =================
+  - id: wimbledon
+    type: ics
+    category: tennis
+    competition: Wimbledon
+    importance: 3
+    url: https://sporting-events.org/feeds/wimbledon.ics
+  - id: the-masters
+    type: ics
+    category: golf
+    competition: "The Masters"
+    importance: 3
+    url: https://sporting-events.org/feeds/the-masters.ics
+  - id: six-nations
+    type: ics
+    category: rugby
+    competition: "Six Nations"
+    importance: 3
+    url: https://sporting-events.org/feeds/six-nations.ics
+  - id: fifa-world-cup
+    type: ics
+    category: football
+    competition: "FIFA World Cup"
+    importance: 3
+    url: https://sporting-events.org/feeds/fifa-world-cup.ics
+
+  # Master feed (all sports, 12 months), filtered to headline events only. Edit the regex to taste.
+  - id: top-sports
+    type: ics
+    category: sports
+    competition: "Major sports events"
+    importance: 3
+    url: https://sporting-events.org/feeds/all.ics
+    include_regex: "Australian Open|French Open|Roland Garros|US Open|Grand Slam|PGA Championship|The Open|Ryder Cup|Super Bowl|Olympic|Asian Games|Commonwealth Games|NBA Finals|World Series|Stanley Cup Final"
