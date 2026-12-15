@@ -83,7 +83,7 @@ export interface CachedFeedState {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  apiBaseUrl: '',
+  apiBaseUrl: 'https://akshathprasad71012.github.io/event-notify/',
   selectedCategories: [],
   selectedCompetitions: [],
   selectedTeams: [],
@@ -91,6 +91,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   notificationsEnabled: true,
   leadMinutes: 30,
   backgroundRefreshEnabled: true,
-  githubRepo: '',
+  githubRepo: 'akshathprasad71012/event-notify',
   githubToken: '',
 };
