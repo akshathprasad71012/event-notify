@@ -16,9 +16,12 @@ import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useFeed } from '@/context/FeedContext';
 import { triggerWorkflowDispatch } from '@/services/api';
-import { sendTestNotification } from '@/services/notifications';
-
-const LEAD_OPTIONS = [15, 30, 60, 1440];
+import {
+  formatLeadLabel,
+  getActiveLeadMinutes,
+  sendTestNotification,
+} from '@/services/notifications';
+import { LEAD_MINUTE_OPTIONS } from '@/types/events';
 
 export default function SettingsScreen() {
   const {
@@ -119,15 +122,30 @@ export default function SettingsScreen() {
               />
             </View>
 
-            <ThemedText type="smallBold">Remind Before Event</ThemedText>
+            <ThemedText type="smallBold">Remind Before Event (select multiple)</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {`Active: ${getActiveLeadMinutes(settings)
+                .map((m) => formatLeadLabel(m))
+                .join(', ')} before each event`}
+            </ThemedText>
             <View style={styles.chipRow}>
-              {LEAD_OPTIONS.map((mins) => {
-                const active = settings.leadMinutes === mins;
-                const label = mins >= 1440 ? '1 day' : `${mins}m`;
+              {LEAD_MINUTE_OPTIONS.map((mins) => {
+                const currentList = getActiveLeadMinutes(settings);
+                const active = currentList.includes(mins);
+                const label = formatLeadLabel(mins);
+                const handleToggle = () => {
+                  const nextList = active
+                    ? currentList.filter((m) => m !== mins)
+                    : [...currentList, mins];
+                  // Keep at least one reminder selected when toggling off the last one.
+                  if (nextList.length === 0) return;
+                  nextList.sort((a, b) => b - a);
+                  updateSettings({ leadMinutesList: nextList, leadMinutes: nextList[0] }, false);
+                };
                 return (
                   <Pressable
                     key={mins}
-                    onPress={() => updateSettings({ leadMinutes: mins }, false)}
+                    onPress={handleToggle}
                     style={[styles.chip, active && styles.chipActive]}>
                     <ThemedText type="small" style={active ? styles.btnText : undefined}>
                       {label}

@@ -209,30 +209,219 @@ def fetch_football(src, ws, we):
     return out
 
 
+def _split_chess_tour(name):
+    """Split 'Prague Festival 2027 | Masters' or 'FIDE Rapid & Blitz - Open' into (base, section)."""
+    text = " ".join(str(name or "").split())
+    if "|" in text:
+        base, sec = text.split("|", 1)
+        return base.strip(), sec.strip()
+    m = re.match(
+        r"^(.*?)\s*[-–—]\s*(Open|Women'?s?|Masters|Challengers|Futures|Section\s+[A-Z0-9]+|Group\s+[A-Z0-9]+)\s*$",
+        text,
+        re.I,
+    )
+    if m and m.group(1).strip():
+        return m.group(1).strip(), m.group(2).strip()
+    return text, ""
+
+
+def _summarize_round_names(names):
+    """Collapse ['Round 1', 'Round 2', ..., 'Round 9'] -> 'Rounds 1-9'; keep distinct labels compact."""
+    unique = list(dict.fromkeys(" ".join(str(n or "").split()) for n in names if n))
+    if not unique:
+        return ""
+    if len(unique) == 1:
+        return unique[0]
+    nums, others = [], []
+    for n in unique:
+        m = re.fullmatch(r"(?:Round|Rd\.?)\s*(\d+)", n, re.I)
+        if m:
+            nums.append(int(m.group(1)))
+        else:
+            others.append(n)
+    parts = []
+    if nums:
+        nums = sorted(set(nums))
+        ranges, start, prev = [], nums[0], nums[0]
+        for x in nums[1:]:
+            if x == prev + 1:
+                prev = x
+            else:
+                ranges.append(f"{start}" if start == prev else f"{start}-{prev}")
+                start = prev = x
+        ranges.append(f"{start}" if start == prev else f"{start}-{prev}")
+        label = "Round" if len(nums) == 1 else "Rounds"
+        parts.append(f"{label} {', '.join(ranges)}")
+    parts.extend(others[:3])
+    if len(others) > 3:
+        parts.append(f"+{len(others) - 3} more")
+    return ", ".join(parts)
+
+
+def _format_date_span(start_ist, end_ist):
+    if start_ist.date() == end_ist.date():
+        return start_ist.strftime("%d %b")
+    if start_ist.month == end_ist.month and start_ist.year == end_ist.year:
+        return f"{start_ist.day}-{end_ist.strftime('%d %b')}"
+    return f"{start_ist.strftime('%d %b')} - {end_ist.strftime('%d %b')}"
+
+
 def fetch_lichess(src, ws, we):
     """Keep a broadcast if tier >= min_tier, OR its name matches tour_regex,
-    OR its featured players match player_regex. (Lichess tiers: 3 normal, 4 high, 5 best.)"""
+    OR its featured players match player_regex. (Lichess tiers: 3 normal, 4 high, 5 best.)
+    When group_rounds is true (default), collapses multi-section / multi-round broadcasts
+    of the same tournament into a single clean event."""
     min_tier = src.get("min_tier", 5)
     name_re, player_re = src.get("tour_regex"), src.get("player_regex")
-    out = []
+    group_rounds = src.get("group_rounds", True)
+    raw = []
     for obj in http_ndjson("https://lichess.org/api/broadcast", {"nb": src.get("count", 60)},
                            {"Accept": "application/x-ndjson"}):
         tour = obj.get("tour", {})
+        tour_name = tour.get("name", "Chess")
         players = str((tour.get("info") or {}).get("players", ""))
         top = tour.get("tier", 0) >= min_tier
         keep = (top
-                or bool(name_re and re.search(name_re, tour.get("name", ""), re.I))
+                or bool(name_re and re.search(name_re, tour_name, re.I))
                 or bool(player_re and re.search(player_re, players, re.I)))
         if not keep:
             continue
         rounds = obj.get("rounds") or ([obj["round"]] if obj.get("round") else [])
+        base_name, section = _split_chess_tour(tour_name)
         for rd in rounds:
             if not rd.get("startsAt"):
                 continue
             when = datetime.fromtimestamp(rd["startsAt"] / 1000, tz=UTC)
-            out.append(make_event(src, f"{tour.get('name','Chess')} - {rd.get('name','')}".strip(" -"), when,
-                                  competition=tour.get("name", "Chess"), importance=3 if top else 2,
-                                  detail=players, url=rd.get("url") or tour.get("url", ""), uid=f"li-{rd.get('id')}"))
+            if not (ws <= when <= we):
+                continue
+            raw.append({
+                "base": base_name,
+                "section": section,
+                "tour_name": tour_name,
+                "round_name": rd.get("name", ""),
+                "when": when,
+                "top": top,
+                "players": players,
+                "url": rd.get("url") or tour.get("url", ""),
+                "rd_id": rd.get("id"),
+            })
+
+    if not group_rounds:
+        return [
+            make_event(
+                src,
+                f"{r['tour_name']} - {r['round_name']}".strip(" -"),
+                r["when"],
+                competition=r["tour_name"],
+                importance=3 if r["top"] else 2,
+                detail=r["players"],
+                url=r["url"],
+                uid=f"li-{r['rd_id']}",
+            )
+            for r in raw
+        ]
+
+    groups = {}
+    for r in raw:
+        key = r["base"].lower()
+        groups.setdefault(key, []).append(r)
+
+    out = []
+    for items in groups.values():
+        items.sort(key=lambda r: r["when"])
+        first, last = items[0], items[-1]
+        base = first["base"]
+        top = any(r["top"] for r in items)
+        sections = list(dict.fromkeys(r["section"] for r in items if r["section"]))
+        round_summary = _summarize_round_names([r["round_name"] for r in items])
+        span = _format_date_span(first["when"].astimezone(IST), last["when"].astimezone(IST))
+        players = next((r["players"] for r in items if r["players"]), "")
+
+        if len(items) == 1 and not sections:
+            title = f"{base} - {first['round_name']}".strip(" -")
+            detail = players
+            uid = f"li-{first['rd_id']}"
+        else:
+            title = base
+            detail_parts = []
+            if sections:
+                detail_parts.append(f"Sections: {', '.join(sections)}")
+            if round_summary:
+                detail_parts.append(round_summary)
+            detail_parts.append(span)
+            if players:
+                detail_parts.append(players)
+            detail = " • ".join(detail_parts)
+            uid = f"li-grp-{slug(base)}"
+
+        out.append(make_event(
+            src, title, first["when"],
+            competition=base,
+            importance=3 if top else 2,
+            detail=detail,
+            url=first["url"],
+            uid=uid,
+        ))
+    return out
+
+
+def _cf_division(name):
+    if re.search(r"Div\.?\s*1\s*(\+|&|and)\s*Div\.?\s*2", name, re.I):
+        return "Div. 1 + 2"
+    m = re.search(r"Div\.?\s*(\d)", name, re.I)
+    if m:
+        return f"Div. {m.group(1)}"
+    if re.search(r"\bGlobal\b", name, re.I):
+        return "Global"
+    if re.search(r"\bEducational\b", name, re.I):
+        return "Educational"
+    return ""
+
+
+def _fmt_duration(seconds):
+    if not seconds:
+        return ""
+    mins = int(seconds) // 60
+    h, m = divmod(mins, 60)
+    if h and m:
+        return f"{h}h {m}m"
+    if h:
+        return f"{h}h"
+    return f"{m}m"
+
+
+def fetch_codeforces(src, ws, we):
+    """Fetch upcoming Codeforces contests from the official API (no auth required)."""
+    data = http_json("https://codeforces.com/api/contest.list", {"gym": "false"})
+    if data.get("status") != "OK":
+        raise RuntimeError(f"Codeforces API error: {data.get('comment', data.get('status'))}")
+    out = []
+    for c in data.get("result", []):
+        if c.get("phase") not in ("BEFORE", "CODING"):
+            continue
+        start_ts = c.get("startTimeSeconds")
+        if not start_ts:
+            continue
+        when = datetime.fromtimestamp(start_ts, tz=UTC)
+        if not (ws <= when <= we):
+            continue
+        name = c.get("name", "Codeforces Contest")
+        div = _cf_division(name)
+        dur = _fmt_duration(c.get("durationSeconds"))
+        ctype = c.get("type", "")
+        detail_parts = [p for p in (div, dur, ctype) if p]
+        imp = 3 if (re.search(r"Div\.?\s*1\b|Global Round", name, re.I)) else 2
+        cid = c.get("id")
+        out.append(make_event(
+            src,
+            name,
+            when,
+            competition="Codeforces",
+            importance=imp,
+            detail=" • ".join(detail_parts),
+            url=f"https://codeforces.com/contest/{cid}" if cid else "https://codeforces.com/contests",
+            uid=f"cf-{cid}",
+        ))
     return out
 
 
@@ -310,7 +499,14 @@ def fetch_astro(src, ws, we):
     return out
 
 
-ADAPTERS = {"ics": fetch_ics, "f1": fetch_f1, "football": fetch_football, "lichess": fetch_lichess, "astro": fetch_astro}
+ADAPTERS = {
+    "ics": fetch_ics,
+    "f1": fetch_f1,
+    "football": fetch_football,
+    "lichess": fetch_lichess,
+    "codeforces": fetch_codeforces,
+    "astro": fetch_astro,
+}
 
 
 # ----------------------------------------------------------------- orchestration

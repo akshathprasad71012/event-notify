@@ -26,6 +26,7 @@ interface FeedContextValue {
   syncing: boolean;
   error: string | null;
   updateSettings: (patch: Partial<UserSettings>, resync?: boolean) => Promise<void>;
+  toggleStar: (eventId: string) => Promise<void>;
   refreshFeed: (overrideSettings?: UserSettings) => Promise<void>;
   refreshWidgetOnly: () => void;
 }
@@ -104,12 +105,27 @@ export function FeedProvider({ children }: { children: React.ReactNode }) {
 
       if (resync && next.apiBaseUrl.trim()) {
         await runSync(next);
-      } else if (patch.notificationsEnabled !== undefined || patch.leadMinutes !== undefined) {
+      } else if (
+        patch.notificationsEnabled !== undefined ||
+        patch.leadMinutes !== undefined ||
+        patch.leadMinutesList !== undefined
+      ) {
         const count = await syncEventNotifications(events, next);
         setScheduledCount(count);
       }
     },
     [events, runSync, settings]
+  );
+
+  const toggleStar = useCallback(
+    async (eventId: string) => {
+      const current = settings.starredEventIds ?? [];
+      const nextStarred = current.includes(eventId)
+        ? current.filter((id) => id !== eventId)
+        : [...current, eventId];
+      await updateSettings({ starredEventIds: nextStarred }, false);
+    },
+    [settings.starredEventIds, updateSettings]
   );
 
   const refreshFeed = useCallback(
@@ -135,6 +151,7 @@ export function FeedProvider({ children }: { children: React.ReactNode }) {
         syncing,
         error,
         updateSettings,
+        toggleStar,
         refreshFeed,
         refreshWidgetOnly,
       }}>

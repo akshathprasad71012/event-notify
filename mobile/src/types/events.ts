@@ -71,10 +71,14 @@ export interface UserSettings {
   minImportance: ImportanceLevel;
   notificationsEnabled: boolean;
   leadMinutes: number;
+  leadMinutesList: number[];
+  starredEventIds: string[];
   backgroundRefreshEnabled: boolean;
   githubRepo: string;
   githubToken: string;
 }
+
+export const LEAD_MINUTE_OPTIONS = [5, 10, 15, 30, 60, 180, 1440] as const;
 
 export interface CachedFeedState {
   index: IndexData | null;
@@ -90,6 +94,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   minImportance: 1,
   notificationsEnabled: true,
   leadMinutes: 30,
+  leadMinutesList: [30],
+  starredEventIds: [],
   backgroundRefreshEnabled: true,
   githubRepo: 'akshathprasad71012/event-notify',
   githubToken: '',

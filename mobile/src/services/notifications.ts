@@ -5,7 +5,28 @@ import { Platform } from 'react-native';
 import { type EventItem, type UserSettings } from '@/types/events';
 
 const CHANNEL_ID = 'upcoming-events';
-const MAX_SCHEDULED_EVENTS = 40;
+const MAX_SCHEDULED_NOTIFICATIONS = 60;
+
+export function formatLeadLabel(mins: number): string {
+  if (mins >= 1440 && mins % 1440 === 0) {
+    const d = mins / 1440;
+    return d === 1 ? '1 day' : `${d} days`;
+  }
+  if (mins >= 60 && mins % 60 === 0) {
+    return `${mins / 60}h`;
+  }
+  return `${mins}m`;
+}
+
+export function getActiveLeadMinutes(settings: UserSettings): number[] {
+  const list =
+    Array.isArray(settings.leadMinutesList) && settings.leadMinutesList.length > 0
+      ? settings.leadMinutesList
+      : settings.leadMinutes > 0
+        ? [settings.leadMinutes]
+        : [30];
+  return Array.from(new Set(list.filter((n) => n > 0))).sort((a, b) => b - a);
+}
 
 let handlerConfigured = false;
 
@@ -71,19 +92,40 @@ export async function syncEventNotifications(
   const granted = await ensureNotificationPermissions();
   if (!granted) return 0;
 
-  let scheduled = 0;
-  for (const event of events) {
-    if (scheduled >= MAX_SCHEDULED_EVENTS) break;
-    const triggerDate = computeTriggerDate(event, settings.leadMinutes);
-    if (!triggerDate) continue;
+  const leadTimes = getActiveLeadMinutes(settings);
+  const candidates: { event: EventItem; lead: number; triggerDate: Date }[] = [];
+  const nowMs = Date.now();
 
+  for (const event of events) {
+    if (event.all_day) {
+      const triggerDate = computeTriggerDate(event, leadTimes[0], nowMs);
+      if (triggerDate) {
+        candidates.push({ event, lead: 0, triggerDate });
+      }
+      continue;
+    }
+    for (const lead of leadTimes) {
+      const triggerDate = computeTriggerDate(event, lead, nowMs);
+      if (triggerDate) {
+        candidates.push({ event, lead, triggerDate });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => a.triggerDate.getTime() - b.triggerDate.getTime());
+
+  let scheduled = 0;
+  for (const { event, lead, triggerDate } of candidates) {
+    if (scheduled >= MAX_SCHEDULED_NOTIFICATIONS) break;
+
+    const leadLabel = lead > 0 ? `In ${formatLeadLabel(lead)} • ` : '';
     await Notifications.scheduleNotificationAsync({
       content: {
         title: `${event.competition}: ${event.title}`,
         body: event.all_day
           ? `Today (${event.category})`
-          : `Starts at ${event.start_ist} IST${event.location ? ` • ${event.location}` : ''}`,
-        data: { eventId: event.id, url: event.url },
+          : `${leadLabel}Starts at ${event.start_ist} IST${event.location ? ` • ${event.location}` : ''}`,
+        data: { eventId: event.id, url: event.url, leadMinutes: lead },
       },
       trigger: {
         type: SchedulableTriggerInputTypes.DATE,

@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Linking,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,18 +25,134 @@ const IMPORTANCE_LABEL: Record<ImportanceLevel, string> = {
   3: 'Headline',
 };
 
-export default function EventsScreen() {
-  const { settings, events, lastSyncedAt, scheduledCount, loading, syncing, error, refreshFeed } =
-    useFeed();
-  const [filterImportance, setFilterImportance] = useState<0 | ImportanceLevel>(0);
+type DatePreset = 'all' | 'today' | 'tomorrow' | 'week';
 
-  const visibleEvents =
-    filterImportance === 0
-      ? events
-      : events.filter((ev) => ev.importance >= filterImportance);
+function formatLocalYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getMonthNames(ymd: string): string {
+  const m = Number(ymd.slice(5, 7));
+  if (!m || m < 1 || m > 12) return '';
+  const names = [
+    'january jan',
+    'february feb',
+    'march mar',
+    'april apr',
+    'may',
+    'june jun',
+    'july jul',
+    'august aug',
+    'september sep sept',
+    'october oct',
+    'november nov',
+    'december dec',
+  ];
+  return names[m - 1];
+}
+
+function matchesSearch(ev: EventItem, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const datePart = ev.start_ist.slice(0, 10);
+  const monthText = getMonthNames(datePart);
+  const haystack = [
+    ev.title,
+    ev.category,
+    ev.competition,
+    ev.detail,
+    ev.location,
+    ev.home,
+    ev.away,
+    ev.source,
+    ev.start_ist,
+    monthText,
+  ]
+    .join(' ')
+    .toLowerCase();
+  // Support multi-word queries like "chess jan" or "div 3"
+  return q.split(/\s+/).every((term) => haystack.includes(term));
+}
+
+function matchesDateFilter(ev: EventItem, preset: DatePreset, customDate: string): boolean {
+  const evDate = ev.start_ist.slice(0, 10);
+  const trimmed = customDate.trim();
+  if (trimmed) {
+    return evDate.includes(trimmed);
+  }
+  if (preset === 'all') return true;
+  const now = new Date();
+  const today = formatLocalYmd(now);
+  if (preset === 'today') return evDate === today;
+  const tom = new Date(now);
+  tom.setDate(now.getDate() + 1);
+  if (preset === 'tomorrow') return evDate === formatLocalYmd(tom);
+  if (preset === 'week') {
+    const weekEnd = new Date(now);
+    weekEnd.setDate(now.getDate() + 7);
+    return evDate >= today && evDate <= formatLocalYmd(weekEnd);
+  }
+  return true;
+}
+
+export default function EventsScreen() {
+  const {
+    settings,
+    events,
+    lastSyncedAt,
+    scheduledCount,
+    loading,
+    syncing,
+    error,
+    refreshFeed,
+    toggleStar,
+  } = useFeed();
+  const [filterImportance, setFilterImportance] = useState<0 | ImportanceLevel>(0);
+  const [starredOnly, setStarredOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [dateQuery, setDateQuery] = useState('');
+
+  const starredSet = useMemo(() => new Set(settings.starredEventIds ?? []), [settings.starredEventIds]);
+
+  const starredCount = useMemo(
+    () => events.reduce((acc, ev) => acc + (starredSet.has(ev.id) ? 1 : 0), 0),
+    [events, starredSet]
+  );
+
+  const visibleEvents = useMemo(
+    () =>
+      events.filter((ev) => {
+        if (starredOnly && !starredSet.has(ev.id)) return false;
+        if (filterImportance !== 0 && ev.importance < filterImportance) return false;
+        if (!matchesDateFilter(ev, datePreset, dateQuery)) return false;
+        if (!matchesSearch(ev, searchQuery)) return false;
+        return true;
+      }),
+    [events, starredOnly, starredSet, filterImportance, datePreset, dateQuery, searchQuery]
+  );
+
+  const hasActiveFilters =
+    starredOnly ||
+    filterImportance !== 0 ||
+    datePreset !== 'all' ||
+    dateQuery.trim().length > 0 ||
+    searchQuery.trim().length > 0;
+
+  const clearFilters = () => {
+    setStarredOnly(false);
+    setFilterImportance(0);
+    setDatePreset('all');
+    setDateQuery('');
+    setSearchQuery('');
+  };
 
   const renderEvent = ({ item }: { item: EventItem }) => {
     const canOpenUrl = item.url.startsWith('http://') || item.url.startsWith('https://');
+    const isStarred = starredSet.has(item.id);
     return (
       <Pressable
         onPress={() => {
@@ -57,9 +175,21 @@ export default function EventsScreen() {
               ) : null}
               <View style={[styles.badge, item.importance === 3 && styles.headlineBadge]}>
                 <ThemedText type="small" style={styles.badgeText}>
-                  {item.importance === 3 ? `★ ${item.category}` : item.category}
+                  {item.category}
                 </ThemedText>
               </View>
+              <Pressable
+                onPress={(e) => {
+                  e.stopPropagation();
+                  toggleStar(item.id);
+                }}
+                hitSlop={10}
+                style={[styles.starBtn, isStarred && styles.starBtnActive]}
+                accessibilityLabel={isStarred ? 'Unstar event' : 'Star event'}>
+                <ThemedText type="smallBold" style={isStarred ? styles.starActiveText : styles.starText}>
+                  {isStarred ? '★' : '☆'}
+                </ThemedText>
+              </Pressable>
             </View>
           </View>
 
@@ -73,7 +203,7 @@ export default function EventsScreen() {
           </ThemedText>
 
           {item.detail ? (
-            <ThemedText type="small" themeColor="textSecondary" numberOfLines={2}>
+            <ThemedText type="small" themeColor="textSecondary" numberOfLines={3}>
               {item.detail}
             </ThemedText>
           ) : null}
@@ -108,7 +238,44 @@ export default function EventsScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.filterRow}>
+        <View style={styles.searchRow}>
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search name, tag (football, chess, codeforces)..."
+            placeholderTextColor="#9CA3AF"
+            style={[styles.searchInput, styles.searchMain]}
+            clearButtonMode="while-editing"
+          />
+          <TextInput
+            value={dateQuery}
+            onChangeText={(txt) => {
+              setDateQuery(txt);
+              if (txt.trim()) setDatePreset('all');
+            }}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor="#9CA3AF"
+            style={[styles.searchInput, styles.searchDate]}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}
+          style={styles.filterScroll}>
+          <Pressable onPress={() => setStarredOnly((prev) => !prev)}>
+            <ThemedView
+              type={starredOnly ? 'backgroundSelected' : 'backgroundElement'}
+              style={[styles.filterPill, starredOnly && styles.starredPill]}>
+              <ThemedText type="small" style={starredOnly ? styles.starredPillText : undefined}>
+                {`★ Starred${starredCount > 0 ? ` (${starredCount})` : ''}`}
+              </ThemedText>
+            </ThemedView>
+          </Pressable>
+
           {([0, 2, 3] as const).map((level) => {
             const active = filterImportance === level;
             return (
@@ -123,7 +290,39 @@ export default function EventsScreen() {
               </Pressable>
             );
           })}
-        </View>
+
+          {(['today', 'tomorrow', 'week'] as const).map((preset) => {
+            const active = !dateQuery.trim() && datePreset === preset;
+            const label =
+              preset === 'today' ? 'Today' : preset === 'tomorrow' ? 'Tomorrow' : '7 days';
+            return (
+              <Pressable
+                key={preset}
+                onPress={() => {
+                  setDateQuery('');
+                  setDatePreset(active ? 'all' : preset);
+                }}>
+                <ThemedView
+                  type={active ? 'backgroundSelected' : 'backgroundElement'}
+                  style={[styles.filterPill, active && styles.datePillActive]}>
+                  <ThemedText type="small" style={active ? styles.datePillText : undefined}>
+                    {label}
+                  </ThemedText>
+                </ThemedView>
+              </Pressable>
+            );
+          })}
+
+          {hasActiveFilters ? (
+            <Pressable onPress={clearFilters}>
+              <ThemedView type="backgroundElement" style={styles.filterPill}>
+                <ThemedText type="small" style={styles.clearText}>
+                  Reset
+                </ThemedText>
+              </ThemedView>
+            </Pressable>
+          ) : null}
+        </ScrollView>
 
         {error ? (
           <ThemedView type="backgroundElement" style={styles.errorBox}>
@@ -163,7 +362,9 @@ export default function EventsScreen() {
               <ThemedView type="backgroundElement" style={styles.emptyBox}>
                 <ThemedText type="smallBold">No matching events</ThemedText>
                 <ThemedText type="small" themeColor="textSecondary" style={styles.emptyDesc}>
-                  Pull to refresh or broaden your selected Feeds / minimum importance.
+                  {starredOnly
+                    ? 'Tap the star (☆) on any event to save it here.'
+                    : 'Pull to refresh or clear your search/date filters.'}
                 </ThemedText>
               </ThemedView>
             }
@@ -192,6 +393,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: Spacing.two,
   },
+  searchRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginBottom: Spacing.two,
+  },
+  searchInput: {
+    borderWidth: 1,
+    borderColor: '#475569',
+    borderRadius: 10,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.one + 3,
+    color: '#F8FAFC',
+    backgroundColor: '#1E293B',
+    fontSize: 13,
+  },
+  searchMain: {
+    flex: 1,
+  },
+  searchDate: {
+    width: 112,
+  },
   syncBtn: {
     backgroundColor: '#2563EB',
     paddingHorizontal: Spacing.three,
@@ -213,15 +435,37 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.75,
   },
+  filterScroll: {
+    flexGrow: 0,
+    marginBottom: Spacing.two,
+  },
   filterRow: {
     flexDirection: 'row',
     gap: Spacing.two,
-    marginBottom: Spacing.three,
+    alignItems: 'center',
+    paddingVertical: 2,
   },
   filterPill: {
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.one + 2,
     borderRadius: 999,
+  },
+  starredPill: {
+    backgroundColor: '#B45309',
+  },
+  starredPillText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  datePillActive: {
+    backgroundColor: '#2563EB',
+  },
+  datePillText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  clearText: {
+    color: '#EF4444',
   },
   listContent: {
     gap: Spacing.two,
@@ -243,6 +487,7 @@ const styles = StyleSheet.create({
   },
   badgeRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.one,
   },
   badge: {
@@ -260,6 +505,23 @@ const styles = StyleSheet.create({
   badgeText: {
     color: '#FFFFFF',
     fontSize: 11,
+  },
+  starBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: 999,
+    backgroundColor: '#1E293B',
+  },
+  starBtnActive: {
+    backgroundColor: '#B45309',
+  },
+  starText: {
+    color: '#CBD5E1',
+    fontSize: 14,
+  },
+  starActiveText: {
+    color: '#FDE047',
+    fontSize: 14,
   },
   eventTitle: {
     fontWeight: '600',

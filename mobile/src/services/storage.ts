@@ -17,7 +17,22 @@ export async function loadSettings(): Promise<UserSettings> {
   try {
     const raw = await AsyncStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<UserSettings>) };
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    const merged: UserSettings = { ...DEFAULT_SETTINGS, ...parsed };
+    if (!Array.isArray(parsed.leadMinutesList) || parsed.leadMinutesList.length === 0) {
+      merged.leadMinutesList =
+        typeof parsed.leadMinutes === 'number' && parsed.leadMinutes > 0
+          ? [parsed.leadMinutes]
+          : DEFAULT_SETTINGS.leadMinutesList;
+    } else {
+      merged.leadMinutesList = Array.from(
+        new Set(parsed.leadMinutesList.filter((n) => typeof n === 'number' && n > 0))
+      ).sort((a, b) => b - a);
+    }
+    if (!Array.isArray(parsed.starredEventIds)) {
+      merged.starredEventIds = [];
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }

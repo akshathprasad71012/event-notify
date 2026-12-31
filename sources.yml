@@ -65,6 +65,12 @@ sources:
     # Drop junior/youth/amateur events even if they match above:
     exclude_regex: "U ?\\d{2}|Junior|Youth|Girls|Amateur|Senior|Kids|School"
 
+  # ================= Competitive Programming =================
+  - id: codeforces
+    type: codeforces
+    category: codeforces
+    competition: Codeforces
+
   # ================= Astronomy (Space Calendar; times are global, not India-filtered) =================
   - id: space-moon-meteors
     type: ics
